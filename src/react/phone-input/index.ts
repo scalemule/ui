@@ -1,2 +1,2 @@
 export { PhoneInput } from './PhoneInput'
-export type { PhoneInputProps, PhoneInputClassNames } from './types'
+export type { PhoneInputProps, PhoneInputClassNames, PhoneInputNumberProps } from './types'

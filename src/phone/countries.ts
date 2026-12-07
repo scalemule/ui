@@ -53,3 +53,18 @@ export const PHONE_COUNTRIES: PhoneCountry[] = [
   { code: 'PE', name: 'Peru', dialCode: '+51' },
   { code: 'NZ', name: 'New Zealand', dialCode: '+64' },
 ]
+
+/**
+ * The countries of `PHONE_COUNTRIES` named by ISO code, in the order given.
+ * Unknown codes and repeats are left out; no codes gives the whole list.
+ */
+export function phoneCountriesFor(codes?: readonly string[]): PhoneCountry[] {
+  if (!codes) return PHONE_COUNTRIES
+  const picked: PhoneCountry[] = []
+  for (const code of codes) {
+    const upper = typeof code === 'string' ? code.toUpperCase() : ''
+    const country = PHONE_COUNTRIES.find((c) => c.code === upper)
+    if (country && !picked.includes(country)) picked.push(country)
+  }
+  return picked
+}
