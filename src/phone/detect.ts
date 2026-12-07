@@ -20,20 +20,27 @@ export function findPhoneCountryByDialCode(dialCode: string): PhoneCountry | und
 }
 
 // Dial codes sorted by length descending so +852 matches before +8x
-const DIAL_CODES_DESC = [...PHONE_COUNTRIES]
-  .sort((a, b) => b.dialCode.length - a.dialCode.length)
+function byDialCodeLength(countries: readonly PhoneCountry[]): PhoneCountry[] {
+  return [...countries].sort((a, b) => b.dialCode.length - a.dialCode.length)
+}
+
+const DIAL_CODES_DESC = byDialCodeLength(PHONE_COUNTRIES)
 
 /**
  * Parse an E.164 number into country + local digits.
- * Defaults to US for ambiguous +1 codes.
+ * Ambiguous dial codes go to the first country listed (+1: US).
+ * `countries` limits the countries it may find (default: all).
  */
-export function detectCountryFromE164(e164: string): DetectedPhone | null {
+export function detectCountryFromE164(
+  e164: string,
+  countries?: readonly PhoneCountry[]
+): DetectedPhone | null {
   if (!e164 || !e164.startsWith('+')) return null
 
   // Strip non-digits (except leading +) so "+44 7911 123456" is handled like "+447911123456"
   const normalized = '+' + e164.slice(1).replace(/\D/g, '')
 
-  for (const country of DIAL_CODES_DESC) {
+  for (const country of countries ? byDialCodeLength(countries) : DIAL_CODES_DESC) {
     const prefix = country.dialCode
     if (normalized.startsWith(prefix)) {
       const local = normalized.slice(prefix.length)

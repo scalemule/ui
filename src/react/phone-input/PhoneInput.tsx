@@ -1,10 +1,9 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import type { PhoneInputProps } from './types'
 import type { PhoneCountry } from '../../phone/types'
-import { PHONE_COUNTRIES } from '../../phone/countries'
+import { PHONE_COUNTRIES, phoneCountriesFor } from '../../phone/countries'
 import { composePhoneNumber } from '../../phone/compose'
 import { detectCountryFromE164 } from '../../phone/detect'
-import { findPhoneCountryByCode } from '../../phone/detect'
 import { countryFlag } from '../../phone/flags'
 
 const DEFAULT_COUNTRY = 'US'
@@ -13,13 +12,25 @@ export function PhoneInput({
   value,
   onChange,
   defaultCountry = DEFAULT_COUNTRY,
+  countries,
   classNames = {},
   disabled = false,
   autoFocus = false,
   id,
   placeholder = 'Phone number',
+  inputProps,
 }: PhoneInputProps) {
-  const defaultCtry = findPhoneCountryByCode(defaultCountry) ?? PHONE_COUNTRIES[0]
+  // Keyed by the codes, so an inline array does not rebuild the list each render.
+  const countriesKey = countries ? countries.join(',') : ''
+  const allowedCountries = useMemo(() => {
+    const picked = countries ? phoneCountriesFor(countries) : PHONE_COUNTRIES
+    return picked.length ? picked : PHONE_COUNTRIES
+  }, [countriesKey])
+  const defaultCtry = useMemo(
+    () =>
+      allowedCountries.find((c) => c.code === (defaultCountry ?? '').toUpperCase()) ?? allowedCountries[0],
+    [allowedCountries, defaultCountry]
+  )
   const [selectedCountry, setSelectedCountry] = useState<PhoneCountry>(defaultCtry)
   const [localNumber, setLocalNumber] = useState('')
   const [isOpen, setIsOpen] = useState(false)
@@ -48,12 +59,17 @@ export function PhoneInput({
       return
     }
 
-    const detected = detectCountryFromE164(value)
+    const detected = detectCountryFromE164(value, allowedCountries)
     if (detected) {
-      setSelectedCountry(detected.country)
+      // "+1" is shared: keep Canada when Canada is picked.
+      setSelectedCountry((current) =>
+        current.dialCode === detected.country.dialCode && allowedCountries.includes(current)
+          ? current
+          : detected.country
+      )
       setLocalNumber(detected.local)
     }
-  }, [value, defaultCtry])
+  }, [value, defaultCtry, allowedCountries])
 
   // Initial mount: detect from value
   const mountedRef = useRef(false)
@@ -61,24 +77,24 @@ export function PhoneInput({
     if (mountedRef.current) return
     mountedRef.current = true
     if (value) {
-      const detected = detectCountryFromE164(value)
+      const detected = detectCountryFromE164(value, allowedCountries)
       if (detected) {
         setSelectedCountry(detected.country)
         setLocalNumber(detected.local)
       }
     }
-  }, [value])
+  }, [value, allowedCountries])
 
   const filteredCountries = useMemo(() => {
-    if (!search) return PHONE_COUNTRIES
+    if (!search) return allowedCountries
     const q = search.toLowerCase()
-    return PHONE_COUNTRIES.filter(
+    return allowedCountries.filter(
       (c) =>
         c.name.toLowerCase().includes(q) ||
         c.code.toLowerCase().includes(q) ||
         c.dialCode.includes(q)
     )
-  }, [search])
+  }, [search, allowedCountries])
 
   // Reset active index when filtered list changes
   useEffect(() => {
@@ -88,6 +104,8 @@ export function PhoneInput({
   const emitChange = useCallback(
     (country: PhoneCountry, local: string) => {
       const composed = composePhoneNumber(country.dialCode, local)
+      // The parent echoes this back as `value`; it is not a new number.
+      prevValueRef.current = composed
       onChange(composed)
     },
     [onChange]
@@ -97,8 +115,9 @@ export function PhoneInput({
     const raw = e.target.value
 
     // Full E.164 paste detection: if input starts with +, auto-detect country
+    // Only the offered countries are detected; any other is read as digits.
     if (raw.startsWith('+') && raw.length > 3) {
-      const detected = detectCountryFromE164(raw)
+      const detected = detectCountryFromE164(raw, allowedCountries)
       if (detected) {
         setSelectedCountry(detected.country)
         setLocalNumber(detected.local)
@@ -110,7 +129,12 @@ export function PhoneInput({
       }
     }
 
-    const digits = raw.replace(/\D/g, '')
+    let digits = raw.replace(/\D/g, '')
+    // "1 415 555 0123" typed or pasted into a "+1" field: the 1 is the
+    // country code already shown on the button.
+    if (selectedCountry.dialCode === '+1' && digits.length === 11 && digits.startsWith('1')) {
+      digits = digits.slice(1)
+    }
     setLocalNumber(digits)
     emitChange(selectedCountry, digits)
   }
@@ -167,6 +191,8 @@ export function PhoneInput({
   }
 
   const handleSearchKeyDown = (e: React.KeyboardEvent) => {
+    // Enter in the search box never submits the surrounding form.
+    if (e.key === 'Enter') e.preventDefault()
     const count = filteredCountries.length
     if (count === 0) return
 
@@ -211,6 +237,7 @@ export function PhoneInput({
   }, [activeIndex, isOpen, filteredCountries])
 
   const activeCountry = filteredCountries[activeIndex]
+  const named = Boolean(inputProps?.id || inputProps?.['aria-label'] || inputProps?.['aria-labelledby'])
   const triggerLabel = `Select country: ${selectedCountry.name} ${selectedCountry.dialCode}`
 
   return (
@@ -233,17 +260,18 @@ export function PhoneInput({
       </button>
 
       <input
+        {...inputProps}
         ref={numberRef}
         type="tel"
-        inputMode="numeric"
-        aria-label="Phone number"
+        inputMode={inputProps?.inputMode ?? 'numeric'}
+        aria-label={named ? inputProps?.['aria-label'] : 'Phone number'}
         value={localNumber}
         onChange={handleNumberChange}
         placeholder={placeholder}
         disabled={disabled}
         autoFocus={autoFocus}
         className={classNames.numberInput}
-        style={{ flex: 1 }}
+        style={{ flex: 1, ...inputProps?.style }}
       />
 
       {isOpen && (

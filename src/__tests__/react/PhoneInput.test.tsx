@@ -1,4 +1,5 @@
 import { describe, test, expect, vi } from 'vitest'
+import { useState } from 'react'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { PhoneInput } from '../../react/phone-input'
 
@@ -271,5 +272,171 @@ describe('PhoneInput', () => {
     const trigger = screen.getByRole('button', { name: /select country/i })
     expect(trigger).toHaveTextContent('+49')
     expect(trigger.getAttribute('aria-label')).toContain('Germany')
+  })
+
+  describe('countries', () => {
+    test('only the given countries are offered, in that order', () => {
+      render(<PhoneInput value="" onChange={vi.fn()} countries={['CA', 'US']} defaultCountry="US" />)
+
+      fireEvent.click(screen.getByRole('button', { name: /select country/i }))
+      const options = screen.getAllByRole('option')
+      expect(options).toHaveLength(2)
+      expect(options[0]).toHaveTextContent('Canada')
+      expect(options[1]).toHaveTextContent('United States')
+    })
+
+    test('search stays inside the given countries', () => {
+      render(<PhoneInput value="" onChange={vi.fn()} countries={['US', 'CA']} />)
+
+      fireEvent.click(screen.getByRole('button', { name: /select country/i }))
+      fireEvent.change(screen.getByRole('searchbox', { name: /filter countries/i }), {
+        target: { value: 'Germany' },
+      })
+      expect(screen.queryAllByRole('option')).toHaveLength(0)
+      expect(screen.getByText('No countries found')).toBeInTheDocument()
+    })
+
+    test('a default country outside the list falls back to the first one', () => {
+      render(<PhoneInput value="" onChange={vi.fn()} countries={['CA', 'US']} defaultCountry="DE" />)
+      expect(screen.getByRole('button', { name: /select country/i }).getAttribute('aria-label')).toContain('Canada')
+    })
+
+    test('unknown codes are ignored and an empty result offers every country', () => {
+      render(<PhoneInput value="" onChange={vi.fn()} countries={['XX']} />)
+      fireEvent.click(screen.getByRole('button', { name: /select country/i }))
+      expect(screen.getAllByRole('option').length).toBeGreaterThan(2)
+    })
+
+    test('a pasted number from another country is not detected', () => {
+      const onChange = vi.fn()
+      render(<PhoneInput value="" onChange={onChange} countries={['US', 'CA']} />)
+
+      fireEvent.change(screen.getByRole('textbox', { name: /phone number/i }), {
+        target: { value: '+447911123456' },
+      })
+      const trigger = screen.getByRole('button', { name: /select country/i })
+      expect(trigger).toHaveTextContent('+1')
+      expect(onChange).toHaveBeenLastCalledWith('+1447911123456')
+    })
+
+    test('a pasted number from a given country is detected', () => {
+      const onChange = vi.fn()
+      render(<PhoneInput value="" onChange={onChange} countries={['US', 'GB']} />)
+
+      fireEvent.change(screen.getByRole('textbox', { name: /phone number/i }), {
+        target: { value: '+44 7911 123456' },
+      })
+      expect(screen.getByRole('button', { name: /select country/i })).toHaveTextContent('+44')
+      expect(onChange).toHaveBeenLastCalledWith('+447911123456')
+    })
+
+    test('without countries every country is offered (unchanged)', () => {
+      render(<PhoneInput value="" onChange={vi.fn()} />)
+      fireEvent.click(screen.getByRole('button', { name: /select country/i }))
+      expect(screen.getAllByRole('option').length).toBeGreaterThan(40)
+    })
+  })
+
+  describe('controlled by a parent', () => {
+    function Controlled(props: { countries?: string[]; initial?: string; onValue?: (v: string) => void }) {
+      const [value, setValue] = useState(props.initial ?? '')
+      return (
+        <PhoneInput
+          value={value}
+          onChange={(v) => {
+            setValue(v)
+            props.onValue?.(v)
+          }}
+          countries={props.countries}
+        />
+      )
+    }
+
+    test('Canada stays picked while the number is typed', () => {
+      render(<Controlled countries={['US', 'CA']} />)
+
+      fireEvent.click(screen.getByRole('button', { name: /select country/i }))
+      fireEvent.click(screen.getByRole('option', { name: /canada/i }))
+      const input = screen.getByRole('textbox', { name: /phone number/i })
+      fireEvent.change(input, { target: { value: '604' } })
+      fireEvent.change(input, { target: { value: '6045550234' } })
+
+      expect(screen.getByRole('button', { name: /select country/i }).getAttribute('aria-label')).toContain('Canada')
+      expect(input).toHaveValue('6045550234')
+    })
+
+    test('a prefilled +1 number shows its national digits', () => {
+      render(<Controlled countries={['US', 'CA']} initial="+19255550234" />)
+      expect(screen.getByRole('textbox', { name: /phone number/i })).toHaveValue('9255550234')
+    })
+  })
+
+  test('a leading 1 typed into a "+1" field is the country code', () => {
+    const onChange = vi.fn()
+    render(<PhoneInput value="" onChange={onChange} />)
+
+    const input = screen.getByRole('textbox', { name: /phone number/i })
+    fireEvent.change(input, { target: { value: '1 (415) 555-0234' } })
+    expect(onChange).toHaveBeenLastCalledWith('+14155550234')
+    expect(input).toHaveValue('4155550234')
+  })
+
+  test('a leading 1 is kept outside "+1"', () => {
+    const onChange = vi.fn()
+    render(<PhoneInput value="" onChange={onChange} defaultCountry="GB" />)
+
+    fireEvent.change(screen.getByRole('textbox', { name: /phone number/i }), { target: { value: '12345678901' } })
+    expect(onChange).toHaveBeenLastCalledWith('+4412345678901')
+  })
+
+  describe('inputProps', () => {
+    test('a page label names the number field', () => {
+      render(
+        <>
+          <label htmlFor="mobile">Your mobile number</label>
+          <PhoneInput
+            value=""
+            onChange={vi.fn()}
+            inputProps={{ id: 'mobile', name: 'phone', autoComplete: 'tel-national' }}
+          />
+        </>
+      )
+
+      const input = screen.getByLabelText('Your mobile number')
+      expect(input).toHaveAttribute('type', 'tel')
+      expect(input).toHaveAttribute('name', 'phone')
+      expect(input).toHaveAttribute('autocomplete', 'tel-national')
+      expect(input).not.toHaveAttribute('aria-label')
+      expect(screen.getByRole('textbox', { name: 'Your mobile number' })).toBe(input)
+    })
+
+    test('error wiring reaches the number field', () => {
+      render(
+        <PhoneInput
+          value=""
+          onChange={vi.fn()}
+          inputProps={{ 'aria-invalid': true, 'aria-describedby': 'phone-error' }}
+        />
+      )
+      const input = screen.getByRole('textbox', { name: /phone number/i })
+      expect(input).toHaveAttribute('aria-invalid', 'true')
+      expect(input).toHaveAttribute('aria-describedby', 'phone-error')
+    })
+  })
+
+  test('Enter in the country search never submits the form', () => {
+    const onSubmit = vi.fn((e: React.FormEvent) => e.preventDefault())
+    render(
+      <form onSubmit={onSubmit}>
+        <PhoneInput value="" onChange={vi.fn()} />
+      </form>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /select country/i }))
+    const search = screen.getByRole('searchbox', { name: /filter countries/i })
+    fireEvent.change(search, { target: { value: 'zzz' } })
+    const enter = fireEvent.keyDown(search, { key: 'Enter' })
+    expect(enter).toBe(false)
+    expect(onSubmit).not.toHaveBeenCalled()
   })
 })
